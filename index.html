@@ -30,11 +30,32 @@
   // Prefill from URL query params so the coordinator can send one link with everything filled in.
   for (const [k, v] of new URLSearchParams(location.search)) if ($(k)) $(k).value = v
 
+  // Switch the wallet to the target chain; if unknown, offer to add it (L1X params).
+  const ensureChain = async () => {
+    const chainIdHex = '0x' + Number($('chainId').value).toString(16)
+    try {
+      await window.ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: chainIdHex }] })
+    } catch (e) {
+      if (e.code !== 4902) throw e // 4902 = chain not added to wallet
+      await window.ethereum.request({
+        method: 'wallet_addEthereumChain',
+        params: [{
+          chainId: chainIdHex,
+          chainName: 'L1X Mainnet',
+          nativeCurrency: { name: 'L1X', symbol: 'L1X', decimals: 18 },
+          rpcUrls: ['https://v2-mainnet-rpc.l1x.foundation'],
+          blockExplorerUrls: ['https://explorer.l1xapp.com'],
+        }],
+      })
+    }
+  }
+
   $('sign').onclick = async () => {
     const out = $('out')
     out.textContent = ''
     try {
       if (!window.ethereum) throw new Error('MetaMask not detected — serve this page over http, not file://')
+      await ensureChain()
       const [from] = await window.ethereum.request({ method: 'eth_requestAccounts' })
       const zero = '0x0000000000000000000000000000000000000000'
       const typedData = {
@@ -90,6 +111,7 @@
       if (!window.ethereum) throw new Error('No wallet detected — serve this page over http, not file://')
       const hash = $('hash').value.trim()
       if (!/^0x[0-9a-fA-F]{64}$/.test(hash)) throw new Error('Safe tx hash must be 0x + 64 hex chars')
+      await ensureChain()
       const [from] = await window.ethereum.request({ method: 'eth_requestAccounts' })
       const txHash = await window.ethereum.request({
         method: 'eth_sendTransaction',
