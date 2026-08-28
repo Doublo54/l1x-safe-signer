@@ -1,0 +1,103 @@
+<!doctype html>
+<!-- Gasless Safe co-signing via MetaMask (hardware wallets work) for chains with no Safe UI (l1x).
+     Serve it (MetaMask does not inject into file:// pages):
+       python3 -m http.server 8000
+     then open http://localhost:8000/scripts/signSafeTx.html?chainId=1066&safe=0x...&to=0x...&data=0x...&nonce=2
+     Sign, send the printed signature to whoever executes:
+       SIGNATURES=0x...,0x... npx hardhat run scripts/execSafeTxL1x.ts --network l1x -->
+<meta charset="utf-8">
+<title>Sign Safe Tx</title>
+<style>
+  body { font-family: monospace; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+  label { display: block; margin-top: .7rem; }
+  input, textarea { width: 100%; box-sizing: border-box; font-family: monospace; }
+  button { margin-top: 1rem; padding: .5rem 1.5rem; font-size: 1rem; }
+  #out { margin-top: 1rem; word-break: break-all; white-space: pre-wrap; }
+</style>
+<h2>Sign Safe Transaction (EIP-712)</h2>
+<label>Chain ID <input id="chainId"></label>
+<label>Safe <input id="safe"></label>
+<label>To <input id="to"></label>
+<label>Value (wei) <input id="value" value="0"></label>
+<label>Data <textarea id="data" rows="4"></textarea></label>
+<label>Safe nonce <input id="nonce"></label>
+<label>Safe tx hash (only for on-chain approve) <input id="hash"></label>
+<button id="sign">Connect & Sign (gasless)</button>
+<button id="approve">Approve on-chain (sends tx, costs gas)</button>
+<div id="out"></div>
+<script>
+  const $ = (id) => document.getElementById(id)
+  // Prefill from URL query params so the coordinator can send one link with everything filled in.
+  for (const [k, v] of new URLSearchParams(location.search)) if ($(k)) $(k).value = v
+
+  $('sign').onclick = async () => {
+    const out = $('out')
+    out.textContent = ''
+    try {
+      if (!window.ethereum) throw new Error('MetaMask not detected — serve this page over http, not file://')
+      const [from] = await window.ethereum.request({ method: 'eth_requestAccounts' })
+      const zero = '0x0000000000000000000000000000000000000000'
+      const typedData = {
+        types: {
+          EIP712Domain: [
+            { name: 'chainId', type: 'uint256' },
+            { name: 'verifyingContract', type: 'address' },
+          ],
+          SafeTx: [
+            { name: 'to', type: 'address' },
+            { name: 'value', type: 'uint256' },
+            { name: 'data', type: 'bytes' },
+            { name: 'operation', type: 'uint8' },
+            { name: 'safeTxGas', type: 'uint256' },
+            { name: 'baseGas', type: 'uint256' },
+            { name: 'gasPrice', type: 'uint256' },
+            { name: 'gasToken', type: 'address' },
+            { name: 'refundReceiver', type: 'address' },
+            { name: 'nonce', type: 'uint256' },
+          ],
+        },
+        primaryType: 'SafeTx',
+        domain: { chainId: Number($('chainId').value), verifyingContract: $('safe').value },
+        message: {
+          to: $('to').value,
+          value: $('value').value || '0',
+          data: $('data').value,
+          operation: '0',
+          safeTxGas: '0',
+          baseGas: '0',
+          gasPrice: '0',
+          gasToken: zero,
+          refundReceiver: zero,
+          nonce: $('nonce').value,
+        },
+      }
+      const signature = await window.ethereum.request({
+        method: 'eth_signTypedData_v4',
+        params: [from, JSON.stringify(typedData)],
+      })
+      out.textContent = `signer: ${from}\n\nsignature — send this to whoever executes:\n${signature}`
+    } catch (e) {
+      out.textContent = 'Error: ' + (e.message || e)
+    }
+  }
+
+  // Fallback for wallets that can't sign EIP-712 typed data: send approveHash(safeTxHash)
+  // on-chain instead. Needs the safeTxHash (printed by execSafeTxL1x.ts) and a little gas.
+  $('approve').onclick = async () => {
+    const out = $('out')
+    out.textContent = ''
+    try {
+      if (!window.ethereum) throw new Error('No wallet detected — serve this page over http, not file://')
+      const hash = $('hash').value.trim()
+      if (!/^0x[0-9a-fA-F]{64}$/.test(hash)) throw new Error('Safe tx hash must be 0x + 64 hex chars')
+      const [from] = await window.ethereum.request({ method: 'eth_requestAccounts' })
+      const txHash = await window.ethereum.request({
+        method: 'eth_sendTransaction',
+        params: [{ from, to: $('safe').value, value: '0x0', data: '0xd4d9bdcd' + hash.slice(2) }],
+      })
+      out.textContent = `approveHash sent from ${from}\ntx: ${txHash}`
+    } catch (e) {
+      out.textContent = 'Error: ' + (e.message || e)
+    }
+  }
+</script>
